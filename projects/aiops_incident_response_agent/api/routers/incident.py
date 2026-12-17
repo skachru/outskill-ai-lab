@@ -6,6 +6,9 @@ and fetch completed results.
 
 import asyncio
 import logging
+import os
+import time
+from collections import deque
 
 from agents import RunConfig, Runner
 from fastapi import APIRouter, HTTPException
@@ -18,6 +21,7 @@ from aiops_incident_response_agent.api.schemas.incident import (
     ScenarioInfo,
 )
 from aiops_incident_response_agent.api.streaming import (
+    RunState,
     StreamingIncidentHooks,
     _sse_line,
     create_run,
@@ -34,6 +38,37 @@ from aiops_incident_response_agent.simulators.scenario_engine import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/incident", tags=["incident"])
+
+# Budget protection for a public deployment: every run makes many paid LLM
+# calls, so cap how many runs can start per hour and run at the same time.
+# Limits are per server process; deploy with a single worker.
+MAX_RUNS_PER_HOUR = int(os.getenv("MAX_RUNS_PER_HOUR", "20"))
+MAX_CONCURRENT_RUNS = int(os.getenv("MAX_CONCURRENT_RUNS", "2"))
+_run_start_times: deque[float] = deque()
+_active_runs = 0
+# Keep references so running pipelines are not garbage-collected mid-run.
+_background_tasks: set[asyncio.Task] = set()
+
+
+def _check_run_limits() -> None:
+    """Reject a new run if the hourly or concurrent run limit is reached.
+
+    Raises:
+        HTTPException: 429 when a limit is reached.
+    """
+    now = time.monotonic()
+    while _run_start_times and now - _run_start_times[0] > 3600:
+        _run_start_times.popleft()
+    if _active_runs >= MAX_CONCURRENT_RUNS:
+        raise HTTPException(
+            status_code=429,
+            detail="Another run is in progress. Please try again in a few minutes.",
+        )
+    if len(_run_start_times) >= MAX_RUNS_PER_HOUR:
+        raise HTTPException(
+            status_code=429,
+            detail="The hourly run limit for this demo has been reached. Please try again later.",
+        )
 
 
 def _build_incident_input(scenario_data: ScenarioData) -> str:
@@ -67,9 +102,30 @@ async def _run_pipeline(run_id: str) -> None:
     Args:
         run_id: The run identifier.
     """
+    global _active_runs
     state = get_run(run_id)
     assert state is not None
 
+    _active_runs += 1
+    try:
+        await _execute_pipeline(state)
+    except Exception:
+        logger.exception("Incident pipeline failed: run_id=%s", run_id)
+        state.status = "failed"
+        await state.queue.put(
+            _sse_line("error", {"message": "The incident run failed. Please try again."})
+        )
+    finally:
+        _active_runs -= 1
+
+
+async def _execute_pipeline(state: RunState) -> None:
+    """Run the agent pipeline for a run and enqueue its final SSE events.
+
+    Args:
+        state: The run state to execute and report into.
+    """
+    run_id = state.run_id
     state.status = "running"
     hooks = StreamingIncidentHooks(state)
     model = create_openrouter_model()
@@ -125,8 +181,12 @@ async def start_incident_run(request: IncidentRequest) -> IncidentRunResponse:
     Returns:
         IncidentRunResponse: run_id and initial pending status.
     """
+    _check_run_limits()
     state = create_run(request.scenario_type)
-    asyncio.create_task(_run_pipeline(state.run_id))
+    _run_start_times.append(time.monotonic())
+    task = asyncio.create_task(_run_pipeline(state.run_id))
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
     return IncidentRunResponse(run_id=state.run_id, status="pending")
 
 

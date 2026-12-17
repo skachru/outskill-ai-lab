@@ -5,9 +5,14 @@ for real-time phase and tool activity.
 
 Usage:
     PYTHONPATH=projects uv run uvicorn aiops_incident_response_agent.api.app:app --reload --port 8004
+
+Environment:
+    ALLOWED_ORIGINS: Comma-separated extra browser origins allowed to call the
+        API, e.g. the Vercel URL of the frontend. Localhost is always allowed.
 """
 
 import logging
+import os
 from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
@@ -46,9 +51,18 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+load_dotenv()
+
+_DEFAULT_ORIGINS = ["http://localhost:5176", "http://127.0.0.1:5176"]
+_extra_origins = [
+    origin.strip().rstrip("/")
+    for origin in os.getenv("ALLOWED_ORIGINS", "").split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5176", "http://127.0.0.1:5176"],
+    allow_origins=_DEFAULT_ORIGINS + _extra_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

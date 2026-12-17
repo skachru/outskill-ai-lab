@@ -83,17 +83,21 @@ def get_run(run_id: str) -> RunState | None:
     return _runs.get(run_id)
 
 
-def _sse_line(event: str, data: dict) -> str:
-    """Format a single SSE message.
+def _sse_line(event: str, data: dict) -> dict[str, str]:
+    """Build a single SSE message for EventSourceResponse.
+
+    EventSourceResponse does the wire formatting itself, so this returns the
+    event name and JSON payload as a dict rather than a pre-formatted string
+    (a pre-formatted string would be wrapped again as plain "data").
 
     Args:
         event: The event type name.
         data: The JSON-serializable payload.
 
     Returns:
-        str: SSE-formatted string.
+        dict[str, str]: Message with "event" and JSON "data" keys.
     """
-    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+    return {"event": event, "data": json.dumps(data)}
 
 
 class StreamingIncidentHooks(AgentHooks):
@@ -196,16 +200,16 @@ class StreamingIncidentHooks(AgentHooks):
 
 
 async def event_generator(state: RunState):
-    """Yield SSE-formatted strings from a run's queue until done or error.
+    """Yield SSE messages from a run's queue until done or error.
 
     Args:
         state: The RunState whose queue to consume.
 
     Yields:
-        str: SSE-formatted event strings.
+        dict[str, str]: SSE messages with "event" and "data" keys.
     """
     while True:
-        msg: str = await state.queue.get()
+        msg: dict[str, str] = await state.queue.get()
         yield msg
-        if '"done"' in msg or '"error"' in msg:
+        if msg["event"] in ("done", "error"):
             break
