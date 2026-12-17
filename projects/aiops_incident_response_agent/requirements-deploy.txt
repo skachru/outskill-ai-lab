@@ -1,0 +1,7 @@
+# Minimal backend dependencies for deploying the web API (e.g. on Render).
+# Versions match the workspace uv.lock.
+openai-agents==0.6.5
+fastapi==0.135.3
+uvicorn[standard]==0.40.0
+sse-starlette==3.1.2
+python-dotenv==1.2.1

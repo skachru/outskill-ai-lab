@@ -10,6 +10,7 @@ export function HomePage() {
   const navigate = useNavigate()
   const { reset, setRunId, setScenario } = useIncidentStore()
   const [loading, setLoading] = useState(false)
+  const [startError, setStartError] = useState<string | null>(null)
 
   const { data: scenarios = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['incident-scenarios'],
@@ -18,12 +19,18 @@ export function HomePage() {
 
   const handleSelect = async (scenarioType: string) => {
     setLoading(true)
+    setStartError(null)
     reset()
     setScenario(scenarioType)
-    const { run_id } = await startIncident(scenarioType)
-    setRunId(run_id)
-    navigate(`/run/${run_id}`)
-    setLoading(false)
+    try {
+      const { run_id } = await startIncident(scenarioType)
+      setRunId(run_id)
+      navigate(`/run/${run_id}`)
+    } catch (err) {
+      setStartError(err instanceof Error ? err.message : 'Could not start the run.')
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
@@ -48,13 +55,19 @@ export function HomePage() {
           </p>
         </div>
 
+        {startError && (
+          <p className="text-sm text-destructive mb-6 text-center max-w-md">{startError}</p>
+        )}
+
         {isLoading && (
           <p className="text-sm text-muted-foreground">Loading scenarios…</p>
         )}
 
         {isError && (
           <div className="text-center max-w-md">
-            <p className="text-sm text-destructive mb-3">Could not load scenarios from the API.</p>
+            <p className="text-sm text-destructive mb-3">
+              Could not load scenarios from the API. If the server was idle, it may take up to a minute to wake up.
+            </p>
             <button
               type="button"
               onClick={() => refetch()}

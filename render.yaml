@@ -1,0 +1,26 @@
+# Render Blueprint for the AI Ops Incident Response Agent backend.
+# The frontend is deployed separately on Vercel (see
+# projects/aiops_incident_response_agent/DEPLOY.md).
+services:
+  - type: web
+    name: aiops-incident-agent-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r projects/aiops_incident_response_agent/requirements-deploy.txt
+    # Single worker on purpose: run state is kept in memory.
+    startCommand: uvicorn aiops_incident_response_agent.api.app:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /health
+    autoDeploy: false
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: PYTHONPATH
+        value: projects
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: MAX_RUNS_PER_HOUR
+        value: "20"
+      - key: MAX_CONCURRENT_RUNS
+        value: "2"

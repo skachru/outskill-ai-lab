@@ -57,6 +57,10 @@ report = asyncio.run(run_incident_response("deployment_regression"))
 print(report)
 ```
 
+### Deploying the Web App
+
+To get a public URL (frontend on Vercel, backend on Render), follow [DEPLOY.md](DEPLOY.md).
+
 ---
 
 ## Key Features
